@@ -3240,3 +3240,56 @@ func Test_removeClient(t *testing.T) {
 
 	p.removeClient(cl)
 }
+
+func Test_handleBatch_UncachedPreparedId(t *testing.T) {
+	mockProxy, err := newProxy(&Config{})
+	require.NoError(t, err)
+
+	sender := &mockSender{}
+	c := &client{
+		ctx:    context.Background(),
+		proxy:  mockProxy,
+		sender: sender,
+	}
+
+	uncachedID := make([]byte, preparedIdSize)
+	for i := range uncachedID {
+		uncachedID[i] = byte(i + 1)
+	}
+	msg := &partialBatch{
+		queryOrIds:            []interface{}{uncachedID},
+		BatchPositionalValues: [][]*primitive.Value{{}},
+	}
+
+	assert.NotPanics(t, func() {
+		c.handleBatch(mockRawFrame, msg)
+	})
+	assert.True(t, sender.SendCalled)
+	unprepared, ok := sender.SendParams.Msg.(*message.Unprepared)
+	require.True(t, ok, "expected *message.Unprepared, got %T", sender.SendParams.Msg)
+	assert.Equal(t, uncachedID, unprepared.Id)
+}
+
+func Test_handleBatch_RawQueryChildReturnsInvalid(t *testing.T) {
+	mockProxy, err := newProxy(&Config{})
+	require.NoError(t, err)
+
+	sender := &mockSender{}
+	c := &client{
+		ctx:    context.Background(),
+		proxy:  mockProxy,
+		sender: sender,
+	}
+
+	msg := &partialBatch{
+		queryOrIds:            []interface{}{"INSERT INTO ks.tbl (id) VALUES ('a')"},
+		BatchPositionalValues: [][]*primitive.Value{{}},
+	}
+
+	assert.NotPanics(t, func() {
+		c.handleBatch(mockRawFrame, msg)
+	})
+	assert.True(t, sender.SendCalled)
+	_, ok := sender.SendParams.Msg.(*message.Invalid)
+	assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+}

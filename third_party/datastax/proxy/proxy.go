@@ -1041,9 +1041,10 @@ func (c *client) handleBatch(raw *frame.RawFrame, msg *partialBatch) {
 		queryOrId, ok := queryId.([]byte)
 		if !ok {
 			otelErr = fmt.Errorf("item is not of type [16]byte")
+			c.sender.Send(raw.Header, &message.Invalid{ErrorMessage: otelErr.Error()})
 			c.proxy.otelInst.RecordError(span, otelErr)
 			c.proxy.logger.Error("Item is not of type [16]byte")
-			continue
+			return
 		}
 		id := preparedIdKey(queryOrId)
 		var (
@@ -1097,9 +1098,11 @@ func (c *client) handleBatch(raw *frame.RawFrame, msg *partialBatch) {
 				return
 			}
 		} else {
-			c.sender.Send(raw.Header, &message.ServerError{ErrorMessage: otelErr.Error()})
-			c.proxy.otelInst.RecordError(span, fmt.Errorf(errQueryNotPrepared))
+			otelErr = fmt.Errorf(errQueryNotPrepared)
+			c.sender.Send(raw.Header, &message.Unprepared{ErrorMessage: errQueryNotPrepared, Id: id[:]})
+			c.proxy.otelInst.RecordError(span, otelErr)
 			c.proxy.logger.Error(otelErr.Error())
+			return
 		}
 	}
 	result, batchSpannerAPI, err := c.proxy.sClient.FilterAndExecuteBatch(otelCtx, batchQueries)
