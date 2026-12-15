@@ -19,8 +19,11 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net"
+	"runtime/debug"
 	"sync"
 )
 
@@ -109,11 +112,19 @@ func (c *Conn) Start() {
 }
 
 func (c *Conn) read() {
+	defer func() {
+		c.recv.Closing(c.Err())
+	}()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("recovered from panic in connection reader: %v\n%s", r, debug.Stack())
+			c.checkErr(fmt.Errorf("recovered from panic in connection reader: %v", r))
+		}
+	}()
 	done := false
 	for !done {
 		done = c.checkErr(c.recv.Receive(c.reader))
 	}
-	c.recv.Closing(c.Err())
 }
 
 func (c *Conn) write() {
