@@ -1256,8 +1256,15 @@ func (c *client) prepareUpdateQueryMetadata(raw *frame.RawFrame, paramValue []*p
 	var query responsehandler.QueryMetadata
 	params := make(map[string]interface{})
 
+	if len(paramValue) < len(st.VariableMetadata) {
+		return nil, fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(paramValue))
+	}
+
 	// Get Decoded parameters
 	for index, columnMetadata := range st.VariableMetadata {
+		if paramValue[index] == nil {
+			return nil, fmt.Errorf("bind value at index %d is nil", index)
+		}
 
 		if st.SelectQueryMapUpdate != "" && columnMetadata.Name == st.MapUpdateColumn {
 			columnMetadata.Type = datatype.Varchar
@@ -1318,8 +1325,15 @@ func (c *client) prepareDeleteQueryMetadata(raw *frame.RawFrame, paramValue []*p
 	colVal := make(map[string]interface{})
 	var mutationKeyRange []interface{}
 
+	if len(paramValue) < len(st.VariableMetadata) {
+		return nil, st.ExecuteByMutation, fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(paramValue))
+	}
+
 	// Get Decoded parameters
 	for index, columnMetadata := range st.VariableMetadata {
+		if paramValue[index] == nil {
+			return nil, st.ExecuteByMutation, fmt.Errorf("bind value at index %d is nil", index)
+		}
 		decodedValue, err := utilities.DecodeBytesToSpannerColumnType(paramValue[index].Contents, columnMetadata.Type, raw.Header.Version)
 		if err != nil {
 			c.proxy.logger.Error(errorWhileDecoding, zap.String(Query, st.CassandraQuery), zap.String("Column", columnMetadata.Name), zap.Error(err))
@@ -1373,8 +1387,15 @@ func (c *client) prepareInsertQueryMetadata(raw *frame.RawFrame, paramValue []*p
 	paramValues := []interface{}{}
 	paramKeys := []string{}
 
+	if len(paramValue) < len(st.VariableMetadata) {
+		return nil, fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(paramValue))
+	}
+
 	// Get Decoded parameters
 	for index, columnMetadata := range st.VariableMetadata {
+		if paramValue[index] == nil {
+			return nil, fmt.Errorf("bind value at index %d is nil", index)
+		}
 		decodedValue, err := utilities.DecodeBytesToSpannerColumnType(paramValue[index].Contents, columnMetadata.Type, raw.Header.Version)
 		if err != nil {
 			c.proxy.logger.Error(errorWhileDecoding, zap.String(Query, st.CassandraQuery), zap.String("Column", columnMetadata.Name), zap.Error(err))
@@ -1453,7 +1474,21 @@ func (c *client) handleExecuteForSelect(raw *frame.RawFrame, msg *partialExecute
 	// Get Decoded parameters
 	otelgo.AddAnnotation(ctx, "Decoding Bytes To Spanner Column Type")
 	params := make(map[string]interface{})
+	if len(msg.PositionalValues) < len(st.VariableMetadata) {
+		err = fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(msg.PositionalValues))
+		c.proxy.logger.Error(errorWhileDecoding, zap.String(Query, st.CassandraQuery), zap.Error(err))
+		c.sender.Send(raw.Header, &message.Invalid{ErrorMessage: err.Error()})
+		c.proxy.otelInst.SetError(ctx, err)
+		return
+	}
 	for index, columnMetadata := range st.VariableMetadata {
+		if msg.PositionalValues[index] == nil {
+			err = fmt.Errorf("bind value at index %d is nil", index)
+			c.proxy.logger.Error(errorWhileDecoding, zap.String(Query, st.CassandraQuery), zap.Error(err))
+			c.sender.Send(raw.Header, &message.Invalid{ErrorMessage: err.Error()})
+			c.proxy.otelInst.SetError(ctx, err)
+			return
+		}
 		decodedValue, err := utilities.DecodeBytesToSpannerColumnType(msg.PositionalValues[index].Contents, columnMetadata.Type, raw.Header.Version)
 		if err != nil {
 			c.proxy.logger.Error(errorWhileDecoding, zap.String(Query, st.CassandraQuery), zap.String("Column", columnMetadata.Name), zap.Error(err))

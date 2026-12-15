@@ -3293,3 +3293,64 @@ func Test_handleBatch_RawQueryChildReturnsInvalid(t *testing.T) {
 	_, ok := sender.SendParams.Msg.(*message.Invalid)
 	assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
 }
+
+func Test_ExecuteMissingBindValues(t *testing.T) {
+	mockProxy, err := newProxy(&Config{})
+	require.NoError(t, err)
+
+	varMeta := []*message.ColumnMetadata{
+		{Keyspace: "ks", Table: "users", Name: "user_id", Index: 0, Type: datatype.Varchar},
+	}
+
+	t.Run("handleExecuteForSelect returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		st := &translator.SelectQueryMap{
+			Table:            "users",
+			CassandraQuery:   "SELECT name FROM ks.users WHERE user_id = ?",
+			SpannerQuery:     "SELECT name FROM ks_users WHERE user_id = @value1",
+			ParamKeys:        []string{"value1"},
+			VariableMetadata: varMeta,
+		}
+		assert.NotPanics(t, func() {
+			c.handleExecuteForSelect(mockRawFrame, &partialExecute{}, st, c.ctx, utilities.ExecuteOptions{})
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+
+	t.Run("prepareUpdateQueryMetadata returns error on fewer bind values", func(t *testing.T) {
+		c := &client{proxy: mockProxy}
+		st := &translator.UpdateQueryMap{
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		}
+		_, err := c.prepareUpdateQueryMetadata(mockRawFrame, nil, st)
+		assert.Error(t, err)
+	})
+
+	t.Run("prepareDeleteQueryMetadata returns error on fewer bind values", func(t *testing.T) {
+		c := &client{proxy: mockProxy}
+		st := &translator.DeleteQueryMap{
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		}
+		_, _, err := c.prepareDeleteQueryMetadata(mockRawFrame, nil, st)
+		assert.Error(t, err)
+	})
+
+	t.Run("prepareInsertQueryMetadata returns error on fewer bind values", func(t *testing.T) {
+		c := &client{proxy: mockProxy}
+		st := &translator.InsertQueryMap{
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		}
+		_, err := c.prepareInsertQueryMetadata(mockRawFrame, nil, st)
+		assert.Error(t, err)
+	})
+}
