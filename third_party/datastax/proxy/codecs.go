@@ -118,12 +118,14 @@ func (c *partialExecuteCodec) Decode(source io.Reader, protocolV primitive.Proto
 		return nil, errors.New("EXECUTE missing query id")
 	}
 	options, err := message.DecodeQueryOptions(source, protocolV)
-	execute.PositionalValues = options.PositionalValues
-	execute.NamedValues = options.NamedValues
 	if err != nil {
-		err = fmt.Errorf("error while decoding bytes for positionalvalues : %s ", err.Error())
+		return nil, fmt.Errorf("error while decoding bytes for positionalvalues : %w", err)
 	}
-	return execute, err
+	if options != nil {
+		execute.PositionalValues = options.PositionalValues
+		execute.NamedValues = options.NamedValues
+	}
+	return execute, nil
 }
 
 func (c *partialExecuteCodec) GetOpCode() primitive.OpCode {

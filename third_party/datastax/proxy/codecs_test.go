@@ -114,6 +114,19 @@ func TestPartialExecuteCodecDecode(t *testing.T) {
 	pa.Decode(reader, primitive.ProtocolVersion4)
 }
 
+func TestPartialExecuteCodecDecode_MalformedQueryOptions(t *testing.T) {
+	pa := partialExecuteCodec{}
+	// Valid 1-byte query ID (0x0001 0xAB) followed by EOF before consistency field.
+	data := []byte{0x00, 0x01, 0xAB}
+	var msg interface{}
+	var err error
+	assert.NotPanics(t, func() {
+		msg, err = pa.Decode(bytes.NewReader(data), primitive.ProtocolVersion4)
+	})
+	assert.Error(t, err)
+	assert.Nil(t, msg)
+}
+
 func TestPartialBatchClone(t *testing.T) {
 
 	pa := partialBatch{}
