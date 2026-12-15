@@ -480,3 +480,31 @@ func TestGetSpannerUpdateQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslator_ToSpannerUpdate_UnknownColumnOrTable(t *testing.T) {
+	tr := &Translator{
+		Logger: zap.NewNop(),
+		TableConfig: &tableConfig.TableConfig{
+			TablesMetaData:  mockTableConfig,
+			PkMetadataCache: mockPkMetadata,
+		},
+	}
+
+	queries := []string{
+		"UPDATE key_space.test_table SET nosuch = 'x' WHERE column3 = 'true';",
+		"UPDATE key_space.test_table SET nosuch = ? WHERE column3 = ?;",
+		"UPDATE key_space.unknown_table SET column1 = 'x' WHERE column3 = 'true';",
+	}
+
+	for _, q := range queries {
+		t.Run(q, func(t *testing.T) {
+			res, err := tr.ToSpannerUpdate("", q, true)
+			if err == nil {
+				t.Fatalf("expected error for query %q, got nil (result=%+v)", q, res)
+			}
+			if res != nil {
+				t.Fatalf("expected nil result on error, got %+v", res)
+			}
+		})
+	}
+}

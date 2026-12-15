@@ -56,6 +56,12 @@ func parseAssignments(assignments []cql.IAssignmentElementContext, tableName str
 
 		columnName = strings.ReplaceAll(columnName, literalPlaceholder, "")
 		columnType, err := tableConfig.GetColumnType(tableName, columnName)
+		if err != nil {
+			return nil, err
+		}
+		if columnType == nil {
+			return nil, fmt.Errorf("could not find column(%s) metadata for table(%s)", columnName, tableName)
+		}
 
 		var value string
 		if strings.Contains(assignStr, "=?") {
@@ -90,10 +96,6 @@ func parseAssignments(assignments []cql.IAssignmentElementContext, tableName str
 		}
 
 		if value != questionMark && !isMapUpdateByKey {
-			if err != nil {
-				return nil, err
-			}
-
 			val, err := formatValues(value, columnType.SpannerType, columnType.CQLType)
 			if err != nil {
 				return nil, err
