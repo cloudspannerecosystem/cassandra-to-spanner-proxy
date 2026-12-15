@@ -116,6 +116,9 @@ func (t *Translator) ToSpannerDelete(keyspace string, queryStr string, isSimpleQ
 				return nil, err
 			}
 
+			if clauseResponse.Params == nil {
+				clauseResponse.Params = make(map[string]interface{})
+			}
 			clauseResponse.Params[tsValuePlaceholder] = formattedTS
 		}
 

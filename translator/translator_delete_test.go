@@ -420,3 +420,28 @@ func Test_createSpannerQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslator_ToSpannerDelete_UsingTimestampWithoutWhere(t *testing.T) {
+	tsCheck, err := utilities.FormatTimestamp(1709052458000212)
+	if err != nil {
+		t.Fatalf("FormatTimestamp failed: %v", err)
+	}
+	tr := &Translator{
+		Logger: zap.NewNop(),
+		TableConfig: &tableConfig.TableConfig{
+			TablesMetaData:  mockTableConfig,
+			PkMetadataCache: mockPkMetadata,
+		},
+	}
+
+	got, err := tr.ToSpannerDelete("", "DELETE FROM key_space.test_table USING TIMESTAMP 1709052458000212", true)
+	if err != nil {
+		t.Fatalf("ToSpannerDelete() unexpected error = %v", err)
+	}
+	if got == nil {
+		t.Fatal("ToSpannerDelete() returned nil result")
+	}
+	if !reflect.DeepEqual(got.Params[tsValuePlaceholder], tsCheck) {
+		t.Errorf("Params[%q] = %v, want %v", tsValuePlaceholder, got.Params[tsValuePlaceholder], tsCheck)
+	}
+}
