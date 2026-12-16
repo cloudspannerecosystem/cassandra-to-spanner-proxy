@@ -78,6 +78,7 @@ var encodedOneValue, _ = proxycore.EncodeType(datatype.Int, primitive.ProtocolVe
 var ErrProxyClosed = errors.New("proxy closed")
 var ErrProxyAlreadyConnected = errors.New("proxy already connected")
 var ErrProxyNotConnected = errors.New("proxy not connected")
+var errInvalidBindValues = errors.New("invalid bind values")
 
 var (
 	system_schema         = "system_schema"
@@ -1040,10 +1041,10 @@ func (c *client) handleBatch(raw *frame.RawFrame, msg *partialBatch) {
 	for index, queryId := range msg.queryOrIds {
 		queryOrId, ok := queryId.([]byte)
 		if !ok {
-			otelErr = fmt.Errorf("item is not of type [16]byte")
+			otelErr = errors.New("raw queries in a batch are not supported; only prepared statements are allowed")
 			c.sender.Send(raw.Header, &message.Invalid{ErrorMessage: otelErr.Error()})
 			c.proxy.otelInst.RecordError(span, otelErr)
-			c.proxy.logger.Error("Item is not of type [16]byte")
+			c.proxy.logger.Error(otelErr.Error())
 			return
 		}
 		id := preparedIdKey(queryOrId)
@@ -1058,7 +1059,7 @@ func (c *client) handleBatch(raw *frame.RawFrame, msg *partialBatch) {
 				queryMetadata, err = c.prepareInsertQueryMetadata(raw, msg.BatchPositionalValues[index], st)
 				if err != nil {
 					c.proxy.logger.Error("Error preparing insert batch query metadata", zap.String(Query, st.CassandraQuery), zap.Error(err))
-					c.sender.Send(raw.Header, &message.ConfigError{ErrorMessage: err.Error()})
+					c.sendPrepareMetadataError(raw.Header, err)
 					otelErr = err
 					c.proxy.otelInst.RecordError(span, otelErr)
 					return
@@ -1068,7 +1069,7 @@ func (c *client) handleBatch(raw *frame.RawFrame, msg *partialBatch) {
 				queryMetadata, _, err = c.prepareDeleteQueryMetadata(raw, msg.BatchPositionalValues[index], st)
 				if err != nil {
 					c.proxy.logger.Error("Error preparing delete batch query metadata", zap.String(Query, st.CassandraQuery), zap.Error(err))
-					c.sender.Send(raw.Header, &message.ConfigError{ErrorMessage: err.Error()})
+					c.sendPrepareMetadataError(raw.Header, err)
 					otelErr = err
 					c.proxy.otelInst.RecordError(span, otelErr)
 					return
@@ -1079,7 +1080,7 @@ func (c *client) handleBatch(raw *frame.RawFrame, msg *partialBatch) {
 				queryMetadata, err = c.prepareUpdateQueryMetadata(raw, msg.BatchPositionalValues[index], st)
 				if err != nil {
 					c.proxy.logger.Error("Error preparing update batch query metadata", zap.String(Query, st.CassandraQuery), zap.Error(err))
-					c.sender.Send(raw.Header, &message.ConfigError{ErrorMessage: err.Error()})
+					c.sendPrepareMetadataError(raw.Header, err)
 					otelErr = err
 					c.proxy.otelInst.RecordError(span, otelErr)
 					return
@@ -1136,7 +1137,7 @@ func (c *client) handleExecuteForUpdate(raw *frame.RawFrame, msg *partialExecute
 	queryMetadata, err := c.prepareUpdateQueryMetadata(raw, msg.PositionalValues, st)
 	if err != nil {
 		c.proxy.logger.Error("Error preparing update query metadata", zap.String(Query, st.CassandraQuery), zap.Error(err))
-		c.sender.Send(raw.Header, &message.ConfigError{ErrorMessage: err.Error()})
+		c.sendPrepareMetadataError(raw.Header, err)
 		otelErr = err
 		c.proxy.otelInst.SetError(ctx, otelErr)
 		return
@@ -1188,7 +1189,7 @@ func (c *client) handleExecuteForDelete(raw *frame.RawFrame, msg *partialExecute
 	queryMetadata, executeByMutation, err := c.prepareDeleteQueryMetadata(raw, msg.PositionalValues, st)
 	if err != nil {
 		c.proxy.logger.Error("Error preparing Delete query metadata", zap.String(Query, st.CassandraQuery), zap.Error(err))
-		c.sender.Send(raw.Header, &message.ConfigError{ErrorMessage: err.Error()})
+		c.sendPrepareMetadataError(raw.Header, err)
 		otelErr = err
 		c.proxy.otelInst.SetError(ctx, otelErr)
 		return
@@ -1230,7 +1231,7 @@ func (c *client) handleExecuteForInsert(raw *frame.RawFrame, msg *partialExecute
 	queryMetadata, err := c.prepareInsertQueryMetadata(raw, msg.PositionalValues, st)
 	if err != nil {
 		c.proxy.logger.Error("Error preparing insert query metadata", zap.String(Query, st.CassandraQuery), zap.Error(err))
-		c.sender.Send(raw.Header, &message.ConfigError{ErrorMessage: err.Error()})
+		c.sendPrepareMetadataError(raw.Header, err)
 		otelErr = err
 		c.proxy.otelInst.SetError(ctx, otelErr)
 		return
@@ -1251,19 +1252,27 @@ func (c *client) handleExecuteForInsert(raw *frame.RawFrame, msg *partialExecute
 	c.sender.Send(raw.Header, result)
 }
 
-// Prepare delete query metadata
+func (c *client) sendPrepareMetadataError(hdr *frame.Header, err error) {
+	if errors.Is(err, errInvalidBindValues) {
+		c.sender.Send(hdr, &message.Invalid{ErrorMessage: err.Error()})
+		return
+	}
+	c.sender.Send(hdr, &message.ConfigError{ErrorMessage: err.Error()})
+}
+
+// Prepare update query metadata
 func (c *client) prepareUpdateQueryMetadata(raw *frame.RawFrame, paramValue []*primitive.Value, st *translator.UpdateQueryMap) (*responsehandler.QueryMetadata, error) {
 	var query responsehandler.QueryMetadata
 	params := make(map[string]interface{})
 
 	if len(paramValue) < len(st.VariableMetadata) {
-		return nil, fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(paramValue))
+		return nil, fmt.Errorf("%w: expected %d bind values, got %d", errInvalidBindValues, len(st.VariableMetadata), len(paramValue))
 	}
 
 	// Get Decoded parameters
 	for index, columnMetadata := range st.VariableMetadata {
 		if paramValue[index] == nil {
-			return nil, fmt.Errorf("bind value at index %d is nil", index)
+			return nil, fmt.Errorf("%w: bind value at index %d is nil", errInvalidBindValues, index)
 		}
 
 		if st.SelectQueryMapUpdate != "" && columnMetadata.Name == st.MapUpdateColumn {
@@ -1326,13 +1335,13 @@ func (c *client) prepareDeleteQueryMetadata(raw *frame.RawFrame, paramValue []*p
 	var mutationKeyRange []interface{}
 
 	if len(paramValue) < len(st.VariableMetadata) {
-		return nil, st.ExecuteByMutation, fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(paramValue))
+		return nil, st.ExecuteByMutation, fmt.Errorf("%w: expected %d bind values, got %d", errInvalidBindValues, len(st.VariableMetadata), len(paramValue))
 	}
 
 	// Get Decoded parameters
 	for index, columnMetadata := range st.VariableMetadata {
 		if paramValue[index] == nil {
-			return nil, st.ExecuteByMutation, fmt.Errorf("bind value at index %d is nil", index)
+			return nil, st.ExecuteByMutation, fmt.Errorf("%w: bind value at index %d is nil", errInvalidBindValues, index)
 		}
 		decodedValue, err := utilities.DecodeBytesToSpannerColumnType(paramValue[index].Contents, columnMetadata.Type, raw.Header.Version)
 		if err != nil {
@@ -1388,13 +1397,13 @@ func (c *client) prepareInsertQueryMetadata(raw *frame.RawFrame, paramValue []*p
 	paramKeys := []string{}
 
 	if len(paramValue) < len(st.VariableMetadata) {
-		return nil, fmt.Errorf("expected %d bind values, got %d", len(st.VariableMetadata), len(paramValue))
+		return nil, fmt.Errorf("%w: expected %d bind values, got %d", errInvalidBindValues, len(st.VariableMetadata), len(paramValue))
 	}
 
 	// Get Decoded parameters
 	for index, columnMetadata := range st.VariableMetadata {
 		if paramValue[index] == nil {
-			return nil, fmt.Errorf("bind value at index %d is nil", index)
+			return nil, fmt.Errorf("%w: bind value at index %d is nil", errInvalidBindValues, index)
 		}
 		decodedValue, err := utilities.DecodeBytesToSpannerColumnType(paramValue[index].Contents, columnMetadata.Type, raw.Header.Version)
 		if err != nil {

@@ -3290,8 +3290,9 @@ func Test_handleBatch_RawQueryChildReturnsInvalid(t *testing.T) {
 		c.handleBatch(mockRawFrame, msg)
 	})
 	assert.True(t, sender.SendCalled)
-	_, ok := sender.SendParams.Msg.(*message.Invalid)
-	assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	invalid, ok := sender.SendParams.Msg.(*message.Invalid)
+	require.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	assert.Contains(t, invalid.ErrorMessage, "raw queries in a batch are not supported")
 }
 
 func Test_ExecuteMissingBindValues(t *testing.T) {
@@ -3324,33 +3325,90 @@ func Test_ExecuteMissingBindValues(t *testing.T) {
 		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
 	})
 
-	t.Run("prepareUpdateQueryMetadata returns error on fewer bind values", func(t *testing.T) {
-		c := &client{proxy: mockProxy}
+	t.Run("handleExecuteForUpdate returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
 		st := &translator.UpdateQueryMap{
+			CassandraQuery:   "UPDATE ks.users SET name = 'a' WHERE user_id = ?",
 			VariableMetadata: varMeta,
 			ParamKeys:        []string{"value1"},
 		}
-		_, err := c.prepareUpdateQueryMetadata(mockRawFrame, nil, st)
-		assert.Error(t, err)
+		assert.NotPanics(t, func() {
+			c.handleExecuteForUpdate(mockRawFrame, &partialExecute{}, st, c.ctx)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
 	})
 
-	t.Run("prepareDeleteQueryMetadata returns error on fewer bind values", func(t *testing.T) {
-		c := &client{proxy: mockProxy}
+	t.Run("handleExecuteForDelete returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
 		st := &translator.DeleteQueryMap{
+			CassandraQuery:   "DELETE FROM ks.users WHERE user_id = ?",
 			VariableMetadata: varMeta,
 			ParamKeys:        []string{"value1"},
 		}
-		_, _, err := c.prepareDeleteQueryMetadata(mockRawFrame, nil, st)
-		assert.Error(t, err)
+		assert.NotPanics(t, func() {
+			c.handleExecuteForDelete(mockRawFrame, &partialExecute{}, st, c.ctx)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
 	})
 
-	t.Run("prepareInsertQueryMetadata returns error on fewer bind values", func(t *testing.T) {
-		c := &client{proxy: mockProxy}
+	t.Run("handleExecuteForInsert returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
 		st := &translator.InsertQueryMap{
+			CassandraQuery:   "INSERT INTO ks.users (user_id) VALUES (?)",
 			VariableMetadata: varMeta,
 			ParamKeys:        []string{"value1"},
 		}
-		_, err := c.prepareInsertQueryMetadata(mockRawFrame, nil, st)
-		assert.Error(t, err)
+		assert.NotPanics(t, func() {
+			c.handleExecuteForInsert(mockRawFrame, &partialExecute{}, st, c.ctx)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+
+	t.Run("handleBatch returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		idBytes := make([]byte, preparedIdSize)
+		idBytes[0] = 0x42
+		idKey := preparedIdKey(idBytes)
+		c.AddQueryToCache(idKey, &translator.InsertQueryMap{
+			CassandraQuery:   "INSERT INTO ks.users (user_id) VALUES (?)",
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		})
+		msg := &partialBatch{
+			queryOrIds:            []interface{}{idBytes},
+			BatchPositionalValues: [][]*primitive.Value{{}},
+		}
+		assert.NotPanics(t, func() {
+			c.handleBatch(mockRawFrame, msg)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
 	})
 }
