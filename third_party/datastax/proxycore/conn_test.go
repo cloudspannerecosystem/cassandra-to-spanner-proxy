@@ -140,3 +140,45 @@ func randomData(n int) []byte {
 	}
 	return data
 }
+
+type panicRecv struct {
+	closing chan error
+}
+
+func (p *panicRecv) Receive(_ io.Reader) error {
+	panic("simulated receiver panic")
+}
+
+func (p *panicRecv) Closing(err error) {
+	p.closing <- err
+}
+
+func TestConn_ReadRecoversFromPanic(t *testing.T) {
+	serverSide, clientSide := net.Pipe()
+	defer func() {
+		_ = serverSide.Close()
+		_ = clientSide.Close()
+	}()
+
+	recv := &panicRecv{closing: make(chan error, 1)}
+	conn := NewConn(serverSide, recv)
+	conn.Start()
+
+	select {
+	case <-conn.IsClosed():
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "timed out waiting for connection to close after panic")
+	}
+
+	select {
+	case err := <-recv.closing:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "recovered from panic")
+		assert.Contains(t, err.Error(), "simulated receiver panic")
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "timed out waiting for Closing callback after panic")
+	}
+
+	require.Error(t, conn.Err())
+	assert.Contains(t, conn.Err().Error(), "recovered from panic")
+}

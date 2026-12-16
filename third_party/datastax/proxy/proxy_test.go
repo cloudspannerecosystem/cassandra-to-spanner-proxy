@@ -57,6 +57,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const (
@@ -3239,4 +3241,194 @@ func Test_removeClient(t *testing.T) {
 	p.addClient(cl)
 
 	p.removeClient(cl)
+}
+
+func Test_handleBatch_UncachedPreparedId(t *testing.T) {
+	mockProxy, err := newProxy(&Config{})
+	require.NoError(t, err)
+
+	sender := &mockSender{}
+	c := &client{
+		ctx:    context.Background(),
+		proxy:  mockProxy,
+		sender: sender,
+	}
+
+	uncachedID := make([]byte, preparedIdSize)
+	for i := range uncachedID {
+		uncachedID[i] = byte(i + 1)
+	}
+	msg := &partialBatch{
+		queryOrIds:            []interface{}{uncachedID},
+		BatchPositionalValues: [][]*primitive.Value{{}},
+	}
+
+	assert.NotPanics(t, func() {
+		c.handleBatch(mockRawFrame, msg)
+	})
+	assert.True(t, sender.SendCalled)
+	unprepared, ok := sender.SendParams.Msg.(*message.Unprepared)
+	require.True(t, ok, "expected *message.Unprepared, got %T", sender.SendParams.Msg)
+	assert.Equal(t, uncachedID, unprepared.Id)
+}
+
+func Test_handleBatch_RawQueryChildReturnsInvalid(t *testing.T) {
+	mockProxy, err := newProxy(&Config{})
+	require.NoError(t, err)
+
+	sender := &mockSender{}
+	c := &client{
+		ctx:    context.Background(),
+		proxy:  mockProxy,
+		sender: sender,
+	}
+
+	msg := &partialBatch{
+		queryOrIds:            []interface{}{"INSERT INTO ks.tbl (id) VALUES ('a')"},
+		BatchPositionalValues: [][]*primitive.Value{{}},
+	}
+
+	assert.NotPanics(t, func() {
+		c.handleBatch(mockRawFrame, msg)
+	})
+	assert.True(t, sender.SendCalled)
+	invalid, ok := sender.SendParams.Msg.(*message.Invalid)
+	require.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	assert.Contains(t, invalid.ErrorMessage, "raw queries in a batch are not supported")
+}
+
+func Test_ExecuteMissingBindValues(t *testing.T) {
+	mockProxy, err := newProxy(&Config{})
+	require.NoError(t, err)
+
+	varMeta := []*message.ColumnMetadata{
+		{Keyspace: "ks", Table: "users", Name: "user_id", Index: 0, Type: datatype.Varchar},
+	}
+
+	t.Run("handleExecuteForSelect returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		st := &translator.SelectQueryMap{
+			Table:            "users",
+			CassandraQuery:   "SELECT name FROM ks.users WHERE user_id = ?",
+			SpannerQuery:     "SELECT name FROM ks_users WHERE user_id = @value1",
+			ParamKeys:        []string{"value1"},
+			VariableMetadata: varMeta,
+		}
+		assert.NotPanics(t, func() {
+			c.handleExecuteForSelect(mockRawFrame, &partialExecute{}, st, c.ctx, utilities.ExecuteOptions{})
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+
+	t.Run("handleExecuteForUpdate returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		st := &translator.UpdateQueryMap{
+			CassandraQuery:   "UPDATE ks.users SET name = 'a' WHERE user_id = ?",
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		}
+		assert.NotPanics(t, func() {
+			c.handleExecuteForUpdate(mockRawFrame, &partialExecute{}, st, c.ctx)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+
+	t.Run("handleExecuteForDelete returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		st := &translator.DeleteQueryMap{
+			CassandraQuery:   "DELETE FROM ks.users WHERE user_id = ?",
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		}
+		assert.NotPanics(t, func() {
+			c.handleExecuteForDelete(mockRawFrame, &partialExecute{}, st, c.ctx)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+
+	t.Run("handleExecuteForInsert returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		st := &translator.InsertQueryMap{
+			CassandraQuery:   "INSERT INTO ks.users (user_id) VALUES (?)",
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		}
+		assert.NotPanics(t, func() {
+			c.handleExecuteForInsert(mockRawFrame, &partialExecute{}, st, c.ctx)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+
+	t.Run("handleBatch returns Invalid on fewer bind values", func(t *testing.T) {
+		sender := &mockSender{}
+		c := &client{
+			ctx:    context.Background(),
+			proxy:  mockProxy,
+			sender: sender,
+		}
+		idBytes := make([]byte, preparedIdSize)
+		idBytes[0] = 0x42
+		idKey := preparedIdKey(idBytes)
+		c.AddQueryToCache(idKey, &translator.InsertQueryMap{
+			CassandraQuery:   "INSERT INTO ks.users (user_id) VALUES (?)",
+			VariableMetadata: varMeta,
+			ParamKeys:        []string{"value1"},
+		})
+		msg := &partialBatch{
+			queryOrIds:            []interface{}{idBytes},
+			BatchPositionalValues: [][]*primitive.Value{{}},
+		}
+		assert.NotPanics(t, func() {
+			c.handleBatch(mockRawFrame, msg)
+		})
+		assert.True(t, sender.SendCalled)
+		_, ok := sender.SendParams.Msg.(*message.Invalid)
+		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
+	})
+}
+
+func Test_client_ClosingLogsUnexpectedError(t *testing.T) {
+	core, logs := observer.New(zapcore.ErrorLevel)
+	p, err := newProxy(&Config{})
+	require.NoError(t, err)
+	p.logger = zap.New(core)
+
+	cl := &client{ctx: p.ctx, proxy: p}
+	cl.Closing(nil)
+	cl.Closing(proxycore.Closed)
+	cl.Closing(net.ErrClosed)
+	assert.Equal(t, 0, logs.Len())
+
+	cl.Closing(errors.New("recovered from panic in connection reader: boom"))
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, "closing client connection with error", logs.All()[0].Message)
+	assert.Contains(t, logs.All()[0].ContextMap()["error"], "recovered from panic")
 }
