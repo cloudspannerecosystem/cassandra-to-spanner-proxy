@@ -422,10 +422,6 @@ func Test_createSpannerQuery(t *testing.T) {
 }
 
 func TestTranslator_ToSpannerDelete_UsingTimestampWithoutWhere(t *testing.T) {
-	tsCheck, err := utilities.FormatTimestamp(1709052458000212)
-	if err != nil {
-		t.Fatalf("FormatTimestamp failed: %v", err)
-	}
 	tr := &Translator{
 		Logger: zap.NewNop(),
 		TableConfig: &tableConfig.TableConfig{
@@ -434,14 +430,32 @@ func TestTranslator_ToSpannerDelete_UsingTimestampWithoutWhere(t *testing.T) {
 		},
 	}
 
-	got, err := tr.ToSpannerDelete("", "DELETE FROM key_space.test_table USING TIMESTAMP 1709052458000212", true)
-	if err != nil {
-		t.Fatalf("ToSpannerDelete() unexpected error = %v", err)
+	tests := []struct {
+		name          string
+		query         string
+		isSimpleQuery bool
+	}{
+		{
+			name:          "literal timestamp without WHERE",
+			query:         "DELETE FROM key_space.test_table USING TIMESTAMP 1709052458000212",
+			isSimpleQuery: true,
+		},
+		{
+			name:          "prepared timestamp without WHERE",
+			query:         "DELETE FROM key_space.test_table USING TIMESTAMP ?",
+			isSimpleQuery: false,
+		},
 	}
-	if got == nil {
-		t.Fatal("ToSpannerDelete() returned nil result")
-	}
-	if !reflect.DeepEqual(got.Params[tsValuePlaceholder], tsCheck) {
-		t.Errorf("Params[%q] = %v, want %v", tsValuePlaceholder, got.Params[tsValuePlaceholder], tsCheck)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tr.ToSpannerDelete("", tt.query, tt.isSimpleQuery)
+			if err == nil {
+				t.Fatalf("ToSpannerDelete(%q) expected error, got nil (result=%+v)", tt.query, got)
+			}
+			if got != nil {
+				t.Fatalf("ToSpannerDelete(%q) expected nil result on error, got %+v", tt.query, got)
+			}
+		})
 	}
 }

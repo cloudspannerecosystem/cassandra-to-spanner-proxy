@@ -30,6 +30,7 @@ var (
 	ErrParsingTs            = errors.New("timestamp could not be parsed")
 	ErrTsNoValue            = errors.New("no value found for Timestamp")
 	ErrEmptyTableOrKeyspace = errors.New("ToSpannerDelete: No table or keyspace name found in the query")
+	ErrDeleteMissingWhere   = errors.New("ToSpannerDelete: WHERE clause is required when USING TIMESTAMP is specified")
 )
 
 // createSpannerDeleteQuery generates the Spanner delete query using Parsed information.
@@ -103,6 +104,9 @@ func (t *Translator) ToSpannerDelete(keyspace string, queryStr string, isSimpleQ
 	}
 
 	if tsValue != "" {
+		if len(clauseResponse.Clauses) == 0 {
+			return nil, ErrDeleteMissingWhere
+		}
 		newKeys := []string{tsValuePlaceholder}
 		clauseResponse.ParamKeys = append(newKeys, clauseResponse.ParamKeys...)
 		if tsValue != questionMark {
