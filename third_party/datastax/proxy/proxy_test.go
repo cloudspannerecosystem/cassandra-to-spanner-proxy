@@ -57,6 +57,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const (
@@ -3411,4 +3413,22 @@ func Test_ExecuteMissingBindValues(t *testing.T) {
 		_, ok := sender.SendParams.Msg.(*message.Invalid)
 		assert.True(t, ok, "expected *message.Invalid, got %T", sender.SendParams.Msg)
 	})
+}
+
+func Test_client_ClosingLogsUnexpectedError(t *testing.T) {
+	core, logs := observer.New(zapcore.ErrorLevel)
+	p, err := newProxy(&Config{})
+	require.NoError(t, err)
+	p.logger = zap.New(core)
+
+	cl := &client{ctx: p.ctx, proxy: p}
+	cl.Closing(nil)
+	cl.Closing(proxycore.Closed)
+	cl.Closing(net.ErrClosed)
+	assert.Equal(t, 0, logs.Len())
+
+	cl.Closing(errors.New("recovered from panic in connection reader: boom"))
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, "closing client connection with error", logs.All()[0].Message)
+	assert.Contains(t, logs.All()[0].ContextMap()["error"], "recovered from panic")
 }

@@ -1917,7 +1917,12 @@ func (c *client) Send(hdr *frame.Header, msg message.Message) {
 	}))
 }
 
-func (c *client) Closing(_ error) {
+func (c *client) Closing(err error) {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, proxycore.Closed) && !errors.Is(err, net.ErrClosed) {
+		if c.proxy != nil && c.proxy.logger != nil {
+			c.proxy.logger.Error("closing client connection with error", zap.Error(err))
+		}
+	}
 	c.proxy.removeClient(c)
 }
 

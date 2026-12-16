@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"runtime/debug"
 	"sync"
@@ -117,8 +116,7 @@ func (c *Conn) read() {
 	}()
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("recovered from panic in connection reader: %v\n%s", r, debug.Stack())
-			c.checkErr(fmt.Errorf("recovered from panic in connection reader: %v", r))
+			c.checkErr(fmt.Errorf("recovered from panic in connection reader: %v\n%s", r, debug.Stack()))
 		}
 	}()
 	done := false
