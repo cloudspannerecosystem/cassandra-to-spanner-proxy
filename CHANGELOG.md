@@ -1,5 +1,13 @@
 # Changelog
 
+# [1.1.2] - 2026-12-16
+### Bug Fixes
+* Handle queries with a string containing a literal question mark (`?`).
+* Prevent panics on malformed CQL frames/queries (truncated `EXECUTE` options, uncached or raw `BATCH` children, missing or nil `EXECUTE` bind values, unknown columns/tables in `UPDATE`, and `DELETE ... USING TIMESTAMP` without `WHERE`) and recover from panics in the connection reader.
+
+### Documentations
+* Update `README.md` with references to `java-spanner-cassandra` and `go-spanner-cassandra` clients.
+
 # [1.1.1] - 2025-07-31
 ### Features
 * Support select float32 column as float.
